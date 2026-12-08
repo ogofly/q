@@ -5,11 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"time"
+
+	"q/internal/store"
 )
 
 // The tracked placeholder and dist/.gitkeep keep the Go-only scaffold buildable.
@@ -50,16 +54,56 @@ func newHandler() http.Handler {
 }
 
 func main() {
-	addr := flag.String("addr", "127.0.0.1:8080", "HTTP listen address")
-	flag.Parse()
+	if err := run(os.Args[1:]); err != nil {
+		slog.Error("q", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		switch args[0] {
+		case "serve":
+			return serve(args[1:])
+		case "user":
+			return userCmd(args[1:])
+		default:
+			return fmt.Errorf("未知命令 %q（可用：serve、user）", args[0])
+		}
+	}
+	return serve(args)
+}
+
+func serve(args []string) error {
+	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
+	addr := flags.String("addr", "127.0.0.1:8080", "HTTP listen address")
+	data := flags.String("data", "./data", "data directory")
+	cert := flags.String("tls-cert", "", "TLS certificate file (optional)")
+	key := flags.String("tls-key", "", "TLS key file (optional)")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if (*cert == "") != (*key == "") {
+		return errors.New("-tls-cert 和 -tls-key 需要同时提供")
+	}
+	st, err := store.Open(*data)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
 	server := &http.Server{
 		Addr:              *addr,
 		Handler:           newHandler(),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
-	slog.Info("Q scaffold listening", "addr", *addr)
-	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		slog.Error("server stopped", "error", err)
-		os.Exit(1)
+	slog.Info("Q listening", "addr", *addr, "data", *data, "tls", *cert != "")
+	if *cert != "" {
+		err = server.ListenAndServeTLS(*cert, *key)
+	} else {
+		err = server.ListenAndServe()
 	}
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
 }
