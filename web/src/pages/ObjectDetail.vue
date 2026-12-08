@@ -1,35 +1,60 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Boxes, Copy, FileText, Plus } from 'lucide-vue-next'
+import {
+  ArrowLeft,
+  Boxes,
+  Check,
+  Copy,
+  Eye,
+  EyeOff,
+  FileText,
+  ListTodo,
+  Plus,
+  UserPlus,
+  X,
+} from 'lucide-vue-next'
 import { api } from '../lib/api'
 import { copyText, fullDate, onColor } from '../lib/format'
-import type { Photo, QObject, RecordItem } from '../lib/types'
+import { me } from '../lib/session'
+import type { Photo, QObject, RecordItem, Todo, User } from '../lib/types'
 
 const route = useRoute()
 const router = useRouter()
 const object = ref<QObject | null>(null)
 const records = ref<RecordItem[]>([])
-const userNames = ref<Record<string, string>>({})
+const todos = ref<Todo[]>([])
+const users = ref<User[]>([])
 const error = ref('')
 const loading = ref(false)
 const preview = ref<Photo | null>(null)
 const copied = ref('')
 
+const handoff = ref(false)
+const handoffTo = ref('')
+const handoffText = ref('')
+const handoffDue = ref('')
+const handoffBusy = ref(false)
+
 const id = computed(() => String(route.params.id))
+const watching = computed(() => object.value?.watchers?.includes(me.value?.id || '') ?? false)
+const openTodos = computed(() => todos.value.filter((t) => !t.done))
+const doneTodos = computed(() => todos.value.filter((t) => t.done))
 
 async function load() {
   loading.value = true
   error.value = ''
   try {
-    const [detail, list, users] = await Promise.all([
+    const [detail, list, people, objectTodos] = await Promise.all([
       api.object(id.value),
       api.records(id.value),
       api.users(),
+      api.todosForObject(id.value),
     ])
     object.value = detail
     records.value = list
-    userNames.value = Object.fromEntries(users.map((u) => [u.id, u.name]))
+    users.value = people
+    todos.value = objectTodos
   } catch (e) {
     error.value = e instanceof Error ? e.message : '加载失败'
   } finally {
@@ -41,7 +66,7 @@ onMounted(load)
 watch(id, load)
 
 function userName(userId: string): string {
-  return userNames.value[userId] || userId
+  return users.value.find((u) => u.id === userId)?.name || userId
 }
 
 async function copy(value: string) {
@@ -51,9 +76,73 @@ async function copy(value: string) {
   }
 }
 
-function addRecord() {
+function addRecord(todo?: Todo) {
   if (!object.value) return
-  router.push(`/capture?object=${encodeURIComponent(object.value.id)}`)
+  const query = todo ? `&todo=${encodeURIComponent(todo.id)}` : ''
+  router.push(`/capture?object=${encodeURIComponent(object.value.id)}${query}`)
+}
+
+async function toggleWatch() {
+  if (!object.value) return
+  try {
+    await api.setWatch(object.value.id, !watching.value)
+    await load()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '操作失败'
+  }
+}
+
+async function toggleClosed() {
+  if (!object.value) return
+  const closing = !object.value.closed
+  if (closing && openTodos.value.length && !confirm('仍有关联待办未完成，确定结束事项？')) return
+  try {
+    await api.updateObject(object.value.id, { closed: closing })
+    await load()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '操作失败'
+  }
+}
+
+function startHandoff() {
+  handoff.value = true
+  handoffTo.value = ''
+  handoffText.value = ''
+  handoffDue.value = ''
+}
+
+async function submitHandoff() {
+  if (!object.value) return
+  if (!handoffTo.value || !handoffText.value.trim()) {
+    error.value = '请选择人员并填写需要处理的事情'
+    return
+  }
+  handoffBusy.value = true
+  error.value = ''
+  try {
+    await api.createTodo({
+      text: handoffText.value.trim(),
+      to: handoffTo.value,
+      due: handoffDue.value,
+      objectIds: [object.value.id],
+      targetObjectId: object.value.id,
+    })
+    handoff.value = false
+    await load()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '交接失败'
+  } finally {
+    handoffBusy.value = false
+  }
+}
+
+async function finish(todo: Todo) {
+  try {
+    await api.finishTodo(todo.id)
+    await load()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '操作失败'
+  }
 }
 </script>
 
@@ -82,13 +171,65 @@ function addRecord() {
             {{ object.tagId || object.id }} · {{ object.category || '未分类' }}
           </p>
         </div>
+        <div class="flex shrink-0 gap-1">
+          <button
+            class="grid h-10 w-10 place-items-center rounded-xl border border-line bg-white"
+            :title="watching ? '取消关注' : '关注'"
+            @click="toggleWatch"
+          >
+            <EyeOff v-if="watching" :size="18" :class="watching ? 'text-primary' : ''" />
+            <Eye v-else :size="18" />
+          </button>
+          <button
+            class="flex items-center gap-1 rounded-xl bg-primary px-3 py-2 text-sm font-medium text-white"
+            @click="addRecord()"
+          >
+            <Plus :size="16" /> 记录
+          </button>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap gap-2">
+        <button class="flex items-center gap-1 rounded-lg border border-line bg-white px-3 py-1.5 text-sm" @click="startHandoff">
+          <UserPlus :size="14" /> 交给他人
+        </button>
         <button
-          class="flex shrink-0 items-center gap-1 rounded-xl bg-primary px-3 py-2 text-sm font-medium text-white"
-          @click="addRecord"
+          v-if="object.kind === 'case'"
+          class="rounded-lg border border-line bg-white px-3 py-1.5 text-sm"
+          @click="toggleClosed"
         >
-          <Plus :size="16" /> 记录
+          {{ object.closed ? '重新打开' : '结束事项' }}
         </button>
       </div>
+
+      <section class="rounded-2xl border border-line bg-white p-4">
+        <div class="mb-2 flex items-center justify-between">
+          <h2 class="flex items-center gap-1 text-sm font-medium text-muted">
+            <ListTodo :size="15" /> 待办
+          </h2>
+          <span class="text-xs text-muted">{{ openTodos.length }} 项未完成</span>
+        </div>
+        <p v-if="!openTodos.length" class="py-1 text-sm text-muted">暂无未完成待办</p>
+        <div v-for="todo in openTodos" :key="todo.id" class="border-b border-line py-2 last:border-0">
+          <div class="flex items-start gap-2">
+            <button
+              class="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border-2 border-line text-transparent"
+              title="完成待办"
+              @click="finish(todo)"
+            >
+              <Check :size="13" />
+            </button>
+            <div class="min-w-0 flex-1">
+              <p class="text-sm">{{ todo.text }}</p>
+              <p class="mt-0.5 text-xs text-muted">
+                {{ userName(todo.to) }}<template v-if="todo.due"> · 期望 {{ todo.due }}</template>
+              </p>
+              <button class="mt-1 text-xs text-primary" @click="addRecord(todo)">记录处理结果</button>
+            </div>
+          </div>
+        </div>
+        <p v-if="doneTodos.length" class="mt-2 text-xs text-muted">已完成 {{ doneTodos.length }} 项</p>
+      </section>
 
       <section v-if="object.pins?.length" class="rounded-2xl border border-line bg-white p-4">
         <h2 class="mb-2 text-sm font-medium text-muted">关键信息</h2>
@@ -129,6 +270,19 @@ function addRecord() {
           <span class="min-w-0 flex-1 truncate">{{ ref.name || ref.id }}</span>
           <span class="shrink-0 text-xs text-muted">{{ ref.tagId || ref.id }}</span>
         </button>
+      </section>
+
+      <section v-if="object.watchers?.length" class="rounded-2xl border border-line bg-white p-4">
+        <h2 class="mb-2 text-sm font-medium text-muted">关注人</h2>
+        <div class="flex flex-wrap gap-1.5">
+          <span
+            v-for="watcher in object.watchers"
+            :key="watcher"
+            class="rounded-full bg-paper px-2.5 py-1 text-xs text-muted"
+          >
+            {{ userName(watcher) }}
+          </span>
+        </div>
       </section>
 
       <section class="space-y-2">
@@ -182,6 +336,37 @@ function addRecord() {
       >
         ✕
       </button>
+    </div>
+
+    <div v-if="handoff" class="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4" @click.self="handoff = false">
+      <div class="w-full max-w-sm space-y-3 rounded-2xl bg-white p-4">
+        <div class="flex items-center justify-between">
+          <h2 class="font-medium">交给他人</h2>
+          <button class="text-muted" @click="handoff = false"><X :size="18" /></button>
+        </div>
+        <label class="block text-sm">
+          <span class="mb-1 block text-xs text-muted">交给谁</span>
+          <select v-model="handoffTo" class="w-full rounded-lg border border-line px-2 py-2">
+            <option value="">选择人员</option>
+            <option v-for="user in users" :key="user.id" :value="user.id">{{ user.name }} · {{ user.role }}</option>
+          </select>
+        </label>
+        <label class="block text-sm">
+          <span class="mb-1 block text-xs text-muted">接下来需要做什么</span>
+          <textarea v-model="handoffText" rows="3" class="w-full rounded-lg border border-line px-2 py-2" placeholder="例如：调试完成后打包寄回" />
+        </label>
+        <label class="block text-sm">
+          <span class="mb-1 block text-xs text-muted">期望完成时间（可选）</span>
+          <input v-model="handoffDue" type="date" class="w-full rounded-lg border border-line px-2 py-2" />
+        </label>
+        <button
+          class="w-full rounded-xl bg-primary py-2.5 text-sm font-medium text-white disabled:opacity-60"
+          :disabled="handoffBusy"
+          @click="submitHandoff"
+        >
+          {{ handoffBusy ? '提交中…' : '确认交接' }}
+        </button>
+      </div>
     </div>
 
     <p v-if="copied" class="fixed bottom-24 left-1/2 z-40 -translate-x-1/2 rounded-full bg-ink px-4 py-2 text-xs text-white sm:bottom-8">

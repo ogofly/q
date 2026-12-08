@@ -38,6 +38,7 @@ export interface QObject extends ObjectRef {
   kv?: KV[]
   pins?: Pin[]
   related?: ObjectRef[]
+  watchers?: string[]
   matched?: string[]
 }
 
@@ -73,6 +74,28 @@ export interface Category {
   recordTypes: string[]
   common: boolean
   lastUsedAt: number
+}
+
+export interface Todo {
+  id: string
+  text: string
+  to: string
+  createdBy: string
+  createdAt: number
+  due?: string
+  action?: string
+  targetObjectId?: string
+  objects?: ObjectRef[]
+  done: boolean
+  doneBy?: string
+  doneAt?: number
+}
+
+export interface Template {
+  scope: string
+  common: Field[]
+  recent: Field[]
+  updatedAt: number
 }
 
 export interface Region {

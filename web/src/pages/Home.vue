@@ -3,19 +3,34 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Camera, ChevronRight, Plus, ScanLine, Search } from 'lucide-vue-next'
 import { api } from '../lib/api'
-import type { Category } from '../lib/types'
+import { dateLabel } from '../lib/format'
+import type { Category, QObject, Todo } from '../lib/types'
 
 const router = useRouter()
 const q = ref('')
 const categories = ref<Category[]>([])
+const todos = ref<Todo[]>([])
+const watched = ref<QObject[]>([])
 
 onMounted(async () => {
   try {
-    categories.value = await api.categories()
+    const [cats, myTodos, watchedObjects] = await Promise.all([
+      api.categories(),
+      api.todos('mine'),
+      api.objects({ watch: true }),
+    ])
+    categories.value = cats
+    todos.value = myTodos.filter((t) => !t.done)
+    watched.value = watchedObjects
   } catch {
-    // categories are optional on the home page
+    // optional home data
   }
 })
+
+function openTodo(todo: Todo) {
+  const object = todo.objects?.[0]
+  if (object) router.push(`/capture?object=${encodeURIComponent(object.id)}&todo=${encodeURIComponent(todo.id)}`)
+}
 
 const shownCategories = computed(() => {
   const common = categories.value.filter((c) => c.common)
@@ -99,16 +114,46 @@ function go(path: string) {
     </section>
 
     <section class="space-y-2">
-      <h2 class="text-sm font-medium text-muted">待我处理</h2>
-      <div class="rounded-2xl border border-line bg-white px-4 py-6 text-center text-sm text-muted">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-medium text-muted">待我处理</h2>
+        <button v-if="todos.length" class="text-xs text-muted" @click="go('/todos')">查看全部</button>
+      </div>
+      <div v-if="!todos.length" class="rounded-2xl border border-line bg-white px-4 py-6 text-center text-sm text-muted">
         暂无待处理工作
+      </div>
+      <div v-else class="overflow-hidden rounded-2xl border border-line bg-white">
+        <button
+          v-for="todo in todos"
+          :key="todo.id"
+          class="flex w-full items-start gap-2 border-b border-line px-4 py-3 text-left last:border-0"
+          @click="openTodo(todo)"
+        >
+          <span class="mt-1 h-3 w-3 shrink-0 rounded-full border-2 border-primary" />
+          <span class="min-w-0 flex-1">
+            <span class="block truncate text-sm font-medium">{{ todo.text }}</span>
+            <span class="mt-0.5 block truncate text-xs text-muted">
+              {{ todo.objects?.[0]?.name || '关联对象' }}<template v-if="todo.due"> · {{ todo.due }}</template>
+            </span>
+          </span>
+        </button>
       </div>
     </section>
 
     <section class="space-y-2">
       <h2 class="text-sm font-medium text-muted">我关注的</h2>
-      <div class="rounded-2xl border border-line bg-white px-4 py-6 text-center text-sm text-muted">
+      <div v-if="!watched.length" class="rounded-2xl border border-line bg-white px-4 py-6 text-center text-sm text-muted">
         关注事项后，可在这里查看进展
+      </div>
+      <div v-else class="overflow-hidden rounded-2xl border border-line bg-white">
+        <button
+          v-for="object in watched"
+          :key="object.id"
+          class="flex w-full items-center gap-3 border-b border-line px-4 py-3 text-left last:border-0"
+          @click="go(`/objects/${encodeURIComponent(object.id)}`)"
+        >
+          <span class="min-w-0 flex-1 truncate text-sm">{{ object.name || object.id }}</span>
+          <span class="shrink-0 text-xs text-muted">{{ dateLabel(object.updatedAt) }}</span>
+        </button>
       </div>
     </section>
   </section>

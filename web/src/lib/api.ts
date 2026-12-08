@@ -1,4 +1,4 @@
-import type { Category, ObjectKind, Photo, Pin, QObject, RecordItem, Region, User } from './types'
+import type { Category, ObjectKind, Photo, Pin, QObject, RecordItem, Region, Template, Todo, User } from './types'
 
 export class ApiError extends Error {
   constructor(
@@ -45,10 +45,11 @@ export const api = {
     request<User>('/api/login', { method: 'POST', ...json({ username, password }) }),
   logout: () => request<void>('/api/logout', { method: 'POST' }),
 
-  objects: (params: { kind?: string; category?: string } = {}) => {
+  objects: (params: { kind?: string; category?: string; watch?: boolean } = {}) => {
     const query = new URLSearchParams()
     if (params.kind) query.set('kind', params.kind)
     if (params.category) query.set('category', params.category)
+    if (params.watch) query.set('watch', '1')
     const suffix = query.toString()
     return request<QObject[]>(`/api/objects${suffix ? `?${suffix}` : ''}`)
   },
@@ -74,6 +75,25 @@ export const api = {
   search: (q: string) => request<QObject[]>(`/api/search?q=${encodeURIComponent(q)}`),
   categories: () => request<Category[]>('/api/categories'),
   users: () => request<User[]>('/api/users'),
+
+  template: (scope: string) => request<Template>(`/api/templates?scope=${encodeURIComponent(scope)}`),
+  saveTemplate: (body: { scope: string; common?: { key: string; color?: string }[]; recent?: { key: string; color?: string }[] }) =>
+    request<Template>('/api/templates', { method: 'POST', ...json(body) }),
+
+  todos: (filter: string) => request<Todo[]>(`/api/todos?filter=${encodeURIComponent(filter)}`),
+  todosForObject: (id: string) => request<Todo[]>(`/api/todos?object=${encodeURIComponent(id)}`),
+  createTodo: (body: {
+    text: string
+    to: string
+    due?: string
+    action?: string
+    targetObjectId?: string
+    objectIds: string[]
+  }) => request<Todo>('/api/todos', { method: 'POST', ...json(body) }),
+  finishTodo: (id: string) => request<Todo>(`/api/todos/${encodeURIComponent(id)}/done`, { method: 'POST' }),
+  reopenTodo: (id: string) => request<Todo>(`/api/todos/${encodeURIComponent(id)}/reopen`, { method: 'POST' }),
+  setWatch: (id: string, on: boolean) =>
+    request<void>(`/api/objects/${encodeURIComponent(id)}/watch`, { method: 'PUT', ...json({ on }) }),
 
   records: (objectId: string) =>
     request<RecordItem[]>(`/api/objects/${encodeURIComponent(objectId)}/records`),

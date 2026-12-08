@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { ArrowLeft, Camera, ImagePlus, Plus, Trash2 } from 'lucide-vue-next'
+import { computed, onMounted, ref, watch } from 'vue'
+import { ArrowLeft, Camera, ImagePlus, Plus, Settings2, Trash2 } from 'lucide-vue-next'
 import { api } from '../lib/api'
 import { onColor } from '../lib/format'
-import type { Category, KV, ObjectKind, QObject } from '../lib/types'
+import type { Category, KV, ObjectKind, QObject, User } from '../lib/types'
 
 const props = defineProps<{
   object?: QObject | null
+  todoId?: string
   initialName?: string
   startPhoto?: boolean
   initialCategory?: string
@@ -17,6 +18,7 @@ const defaultTypes = ['收货', '调试', '打包', '发货', '客户反馈']
 const colors = ['#E5E7EB', '#FECACA', '#FED7AA', '#FEF08A', '#BBF7D0', '#BFDBFE', '#E9D5FF']
 
 const categories = ref<Category[]>([])
+const users = ref<User[]>([])
 const kind = ref<ObjectKind>(props.object?.kind ?? 'unknown')
 const name = ref(props.object?.name ?? props.initialName ?? '')
 const category = ref(props.object?.category ?? props.initialCategory ?? '')
@@ -30,18 +32,33 @@ const photos = ref<{ file: File; url: string }[]>([])
 const extraIds = ref<string[]>([])
 const extraObjects = ref<QObject[]>([])
 const showExtras = ref(false)
+const settings = ref(false)
 const busy = ref(false)
 const error = ref('')
 const cameraInput = ref<HTMLInputElement | null>(null)
 const albumInput = ref<HTMLInputElement | null>(null)
+
+const finishMode = ref<'progress' | 'done' | 'transfer'>('progress')
+const nextTo = ref('')
+const nextText = ref('')
+const nextDue = ref('')
+
 const idempotencyKey =
   typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`
 
+const scope = computed(() =>
+  props.object
+    ? `rec:${props.object.kind}:${props.object.category}:${title.value.trim()}`
+    : `new:${kind.value}:${category.value.trim()}`,
+)
+
 onMounted(async () => {
   try {
-    const [cats, objects] = await Promise.all([api.categories(), api.objects()])
+    const [cats, objects, people] = await Promise.all([api.categories(), api.objects(), api.users()])
     categories.value = cats
+    users.value = people
     extraObjects.value = objects.filter((o) => o.id !== props.object?.id).slice(0, 30)
+    await loadTemplate()
     if (props.startPhoto) cameraInput.value?.click()
   } catch {
     // optional
@@ -59,6 +76,7 @@ const recordTypes = computed(() => {
 })
 
 const canSave = computed(() => {
+  if (props.todoId && finishMode.value !== 'progress') return true
   if (props.object) {
     return kv.value.some((r) => r.value.trim()) || photos.value.length > 0 || !!title.value.trim()
   }
@@ -70,6 +88,55 @@ const canSave = computed(() => {
     photos.value.length > 0
   )
 })
+
+let templateTimer: number | undefined
+watch(scope, () => {
+  window.clearTimeout(templateTimer)
+  templateTimer = window.setTimeout(loadTemplate, 300)
+})
+
+async function loadTemplate() {
+  try {
+    const template = await api.template(scope.value)
+    const fields = template.common.length ? template.common : template.recent
+    if (!fields.length) return
+    applyFields(fields)
+  } catch {
+    // templates are optional
+  }
+}
+
+function applyFields(fields: { key: string; color?: string }[]) {
+  const existing = new Set(kv.value.map((r) => r.key.trim()).filter(Boolean))
+  if (kv.value.length === 1 && !kv.value[0].key.trim() && !kv.value[0].value.trim()) kv.value = []
+  for (const field of fields) {
+    if (!existing.has(field.key)) {
+      kv.value.push({ key: field.key, value: '', color: field.color })
+    }
+  }
+  if (!kv.value.length) kv.value.push({ key: '', value: '' })
+}
+
+async function saveCommon() {
+  const fields = kv.value
+    .filter((r) => r.key.trim())
+    .map((r) => ({ key: r.key.trim(), color: r.color }))
+  try {
+    await api.saveTemplate({ scope: scope.value, common: fields })
+    settings.value = false
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '保存模板失败'
+  }
+}
+
+async function clearCommon() {
+  try {
+    await api.saveTemplate({ scope: scope.value, common: [] })
+    settings.value = false
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '清除模板失败'
+  }
+}
 
 function addRow() {
   kv.value.push({ key: '', value: '' })
@@ -117,7 +184,36 @@ async function save() {
   const cleanKV = kv.value
     .map((r) => ({ key: r.key.trim(), value: r.value.trim(), color: r.color }))
     .filter((r) => r.value)
+  const fieldKeys = kv.value
+    .filter((r) => r.key.trim())
+    .map((r) => ({ key: r.key.trim(), color: r.color }))
+  const hasContent = cleanKV.length > 0 || photos.value.length > 0 || !!title.value.trim()
+
   try {
+    // Finishing or handing off without a record still works; only the todo moves.
+    if (props.todoId && !hasContent) {
+      if (finishMode.value === 'progress') {
+        error.value = '请记录一些进展，或选择完成/交接'
+        return
+      }
+      if (finishMode.value === 'transfer') {
+        if (!nextTo.value || !nextText.value.trim() || !props.object) {
+          error.value = '请选择交接人员并填写接下来需要做什么'
+          return
+        }
+        await api.createTodo({
+          text: nextText.value.trim(),
+          to: nextTo.value,
+          due: nextDue.value,
+          objectIds: [props.object.id],
+          targetObjectId: props.object.id,
+        })
+      }
+      await api.finishTodo(props.todoId)
+      emit('saved', props.object?.id || '')
+      return
+    }
+
     if (!props.object && !photos.value.length && !title.value.trim() && !extraIds.value.length) {
       const created = await api.createObject({
         kind: kind.value,
@@ -129,6 +225,7 @@ async function save() {
       emit('saved', created.id)
       return
     }
+
     const payload = {
       idempotencyKey,
       title: title.value.trim(),
@@ -145,6 +242,13 @@ async function save() {
               kv: cleanKV,
             },
           ],
+      templateScope: scope.value,
+      fieldKeys,
+      completeTodoId: props.todoId && finishMode.value !== 'progress' ? props.todoId : '',
+      nextTodo:
+        props.todoId && finishMode.value === 'transfer'
+          ? { text: nextText.value.trim(), to: nextTo.value, due: nextDue.value, objectIds: [] }
+          : null,
     }
     const form = new FormData()
     form.append('payload', JSON.stringify(payload))
@@ -185,11 +289,7 @@ async function save() {
         </label>
         <label class="flex items-center gap-2 text-sm">
           <span class="w-16 shrink-0 text-muted">名称</span>
-          <input
-            v-model="name"
-            class="min-w-0 flex-1 rounded-lg border border-line bg-paper px-2 py-2"
-            placeholder="可稍后补充"
-          />
+          <input v-model="name" class="min-w-0 flex-1 rounded-lg border border-line bg-paper px-2 py-2" placeholder="可稍后补充" />
         </label>
         <label class="flex items-center gap-2 text-sm">
           <span class="w-16 shrink-0 text-muted">分类</span>
@@ -282,7 +382,19 @@ async function save() {
     </div>
 
     <div class="space-y-2">
-      <h2 class="text-sm font-medium text-muted">信息</h2>
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-medium text-muted">信息</h2>
+        <button class="flex items-center gap-1 text-xs text-muted" @click="settings = !settings">
+          <Settings2 :size="13" /> 字段设置
+        </button>
+      </div>
+      <div v-if="settings" class="space-y-2 rounded-xl border border-line bg-white p-3 text-sm">
+        <p class="text-xs text-muted">常用模板只保存字段名称、顺序和颜色，不保存内容。</p>
+        <div class="flex gap-2">
+          <button class="rounded-lg bg-primary px-3 py-1.5 text-sm text-white" @click="saveCommon">设为常用</button>
+          <button class="rounded-lg border border-line px-3 py-1.5 text-sm text-muted" @click="clearCommon">清除常用</button>
+        </div>
+      </div>
       <div v-for="(row, i) in kv" :key="i" class="rounded-xl border border-line bg-white p-2">
         <div
           class="flex items-center gap-1.5 rounded-lg px-1 py-0.5"
@@ -311,7 +423,7 @@ async function save() {
             :title="`背景色 ${color}`"
             @click="setColor(i, color)"
           />
-          <label class="grid h-7 w-7 place-items-center overflow-hidden rounded-full border border-dashed border-line text-xs" title="自定义颜色">
+          <label class="grid h-7 w-7 cursor-pointer place-items-center overflow-hidden rounded-full border border-dashed border-line text-xs" title="自定义颜色">
             <input type="color" class="h-9 w-9 cursor-pointer opacity-0" @input="setColor(i, ($event.target as HTMLInputElement).value)" />
             ＋
           </label>
@@ -321,10 +433,7 @@ async function save() {
           </button>
         </div>
       </div>
-      <button
-        class="flex items-center gap-1 rounded-lg px-2 py-1.5 text-sm text-primary"
-        @click="addRow"
-      >
+      <button class="flex items-center gap-1 rounded-lg px-2 py-1.5 text-sm text-primary" @click="addRow">
         <Plus :size="15" /> 添加信息
       </button>
     </div>
@@ -344,6 +453,30 @@ async function save() {
           <span class="min-w-0 flex-1 truncate">{{ item.name || item.id }}</span>
           <span class="text-xs text-muted">{{ item.tagId || item.id }}</span>
         </label>
+      </div>
+    </div>
+
+    <div v-if="todoId" class="space-y-2 rounded-2xl border border-line bg-white p-3 text-sm">
+      <h2 class="text-sm font-medium text-muted">处理方式</h2>
+      <label class="flex items-center gap-2">
+        <input v-model="finishMode" type="radio" value="progress" />
+        仅记录进展，待办保留
+      </label>
+      <label class="flex items-center gap-2">
+        <input v-model="finishMode" type="radio" value="done" />
+        完成，不需要其他人处理
+      </label>
+      <label class="flex items-center gap-2">
+        <input v-model="finishMode" type="radio" value="transfer" />
+        完成并交给其他人
+      </label>
+      <div v-if="finishMode === 'transfer'" class="space-y-2 border-t border-line pt-2">
+        <select v-model="nextTo" class="w-full rounded-lg border border-line px-2 py-2">
+          <option value="">交给谁</option>
+          <option v-for="user in users" :key="user.id" :value="user.id">{{ user.name }} · {{ user.role }}</option>
+        </select>
+        <textarea v-model="nextText" rows="2" class="w-full rounded-lg border border-line px-2 py-2" placeholder="接下来需要做什么" />
+        <input v-model="nextDue" type="date" class="w-full rounded-lg border border-line px-2 py-2" />
       </div>
     </div>
 

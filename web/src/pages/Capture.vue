@@ -9,6 +9,7 @@ import type { QObject } from '../lib/types'
 const route = useRoute()
 const router = useRouter()
 const mode = String(route.query.mode || '')
+const todoId = String(route.query.todo || '')
 const editing = ref(false)
 const contextObject = ref<QObject | null>(null)
 const initialName = ref(String(route.query.q || ''))
@@ -67,6 +68,10 @@ function create() {
 }
 
 function saved(objectId: string) {
+  if (!objectId) {
+    router.push('/todos')
+    return
+  }
   router.push(`/objects/${encodeURIComponent(objectId)}`)
 }
 
@@ -90,6 +95,7 @@ function cancel() {
     <RecordEditor
       v-else-if="editing"
       :object="contextObject"
+      :todo-id="todoId"
       :initial-name="initialName"
       :initial-category="initialCategory"
       :start-photo="startPhoto"
