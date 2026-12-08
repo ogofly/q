@@ -138,7 +138,8 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 	case errors.As(err, &bad):
 		writeError(w, http.StatusBadRequest, bad.Msg)
 	case errors.Is(err, store.ErrObjectNotFound), errors.Is(err, store.ErrUserNotFound),
-		errors.Is(err, store.ErrRecordNotFound), errors.Is(err, store.ErrPhotoNotFound), errors.Is(err, sql.ErrNoRows):
+		errors.Is(err, store.ErrRecordNotFound), errors.Is(err, store.ErrPhotoNotFound),
+		errors.Is(err, store.ErrRegionNotFound), errors.Is(err, sql.ErrNoRows):
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, store.ErrTagTaken):
 		writeError(w, http.StatusConflict, err.Error())

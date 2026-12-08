@@ -31,18 +31,20 @@ type KV struct {
 }
 
 type Object struct {
-	ID        string   `json:"id"`
-	Kind      string   `json:"kind"`
-	Category  string   `json:"category"`
-	Name      string   `json:"name"`
-	TagID     string   `json:"tagId"`
-	Closed    bool     `json:"closed"`
-	CreatedBy string   `json:"createdBy"`
-	CreatedAt int64    `json:"createdAt"`
-	UpdatedBy string   `json:"updatedBy"`
-	UpdatedAt int64    `json:"updatedAt"`
-	KV        []KV     `json:"kv,omitempty"`
-	Matched   []string `json:"matched,omitempty"`
+	ID        string      `json:"id"`
+	Kind      string      `json:"kind"`
+	Category  string      `json:"category"`
+	Name      string      `json:"name"`
+	TagID     string      `json:"tagId"`
+	Closed    bool        `json:"closed"`
+	CreatedBy string      `json:"createdBy"`
+	CreatedAt int64       `json:"createdAt"`
+	UpdatedBy string      `json:"updatedBy"`
+	UpdatedAt int64       `json:"updatedAt"`
+	KV        []KV        `json:"kv,omitempty"`
+	Pins      []Pin       `json:"pins,omitempty"`
+	Related   []ObjectRef `json:"related,omitempty"`
+	Matched   []string    `json:"matched,omitempty"`
 }
 
 type ObjectInput struct {
@@ -137,7 +139,16 @@ func (s *Store) GetObject(ctx context.Context, id string) (Object, error) {
 		return Object{}, err
 	}
 	o.KV, err = s.loadObjectKV(ctx, id)
-	return o, err
+	if err != nil {
+		return Object{}, err
+	}
+	if o.Pins, err = s.objectPins(ctx, id); err != nil {
+		return Object{}, err
+	}
+	if o.Related, err = s.relatedObjects(ctx, id); err != nil {
+		return Object{}, err
+	}
+	return o, nil
 }
 
 func (s *Store) ListObjects(ctx context.Context, kind, category string) ([]Object, error) {

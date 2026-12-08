@@ -40,8 +40,12 @@ func (s *Store) SearchObjects(ctx context.Context, q string) ([]Object, error) {
 		if err != nil {
 			return nil, err
 		}
+		regions, err := s.objectRegionValues(ctx, objects[i].ID)
+		if err != nil {
+			return nil, err
+		}
 		objects[i].KV = objKV
-		objects[i].Matched = matchedTerms(objects[i], recKV, words)
+		objects[i].Matched = matchedTerms(objects[i], recKV, regions, words)
 	}
 	lowerQ := strings.ToLower(strings.TrimSpace(q))
 	sort.SliceStable(objects, func(i, j int) bool {
@@ -65,13 +69,16 @@ func searchWhere(words []string) (string, []any) {
 			OR EXISTS (SELECT 1 FROM object_kv kv WHERE kv.object_id = o.id
 				AND (instr(lower(kv.k), ?) > 0 OR instr(lower(kv.v), ?) > 0))
 			OR EXISTS (SELECT 1 FROM record_objects ro JOIN record_kv rk ON rk.record_id = ro.record_id
-				WHERE ro.object_id = o.id AND (instr(lower(rk.k), ?) > 0 OR instr(lower(rk.v), ?) > 0)))`)
-		args = append(args, w, w, w, w, w, w, w)
+				WHERE ro.object_id = o.id AND (instr(lower(rk.k), ?) > 0 OR instr(lower(rk.v), ?) > 0))
+			OR EXISTS (SELECT 1 FROM record_objects ro JOIN photos p ON p.record_id = ro.record_id
+				JOIN photo_regions pr ON pr.photo_id = p.id
+				WHERE ro.object_id = o.id AND instr(lower(pr.value), ?) > 0))`)
+		args = append(args, w, w, w, w, w, w, w, w)
 	}
 	return strings.Join(clauses, " AND "), args
 }
 
-func matchedTerms(o Object, recordKV []KV, words []string) []string {
+func matchedTerms(o Object, recordKV []KV, regionValues []string, words []string) []string {
 	var matched []string
 	seen := map[string]bool{}
 	add := func(s string) {
@@ -111,6 +118,15 @@ func matchedTerms(o Object, recordKV []KV, words []string) []string {
 			if !found {
 				for _, row := range recordKV {
 					if addKV(row, w) {
+						found = true
+						break
+					}
+				}
+			}
+			if !found {
+				for _, value := range regionValues {
+					if strings.Contains(strings.ToLower(value), w) {
+						add("识别：" + value)
 						break
 					}
 				}
@@ -136,6 +152,26 @@ func exactMatch(o Object, lowerQ string) bool {
 		}
 	}
 	return false
+}
+
+func (s *Store) objectRegionValues(ctx context.Context, objectID string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT pr.value FROM photo_regions pr
+		JOIN photos p ON p.id = pr.photo_id
+		JOIN record_objects ro ON ro.record_id = p.record_id
+		WHERE ro.object_id = ? AND pr.value <> '' ORDER BY pr.created_at DESC`, objectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var values []string
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return nil, err
+		}
+		values = append(values, v)
+	}
+	return values, rows.Err()
 }
 
 func (s *Store) objectRecordKV(ctx context.Context, objectID string) ([]KV, error) {

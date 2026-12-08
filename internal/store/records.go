@@ -100,6 +100,15 @@ func (s *Store) CreateRecord(ctx context.Context, in RecordInput) (Record, error
 			return Record{}, ErrObjectNotFound
 		}
 	}
+	// Objects explicitly recorded together are related; this is what connects a
+	// new item to its case without a separate step.
+	for i := 0; i < len(objectIDs); i++ {
+		for j := i + 1; j < len(objectIDs); j++ {
+			if err := relateTx(ctx, tx, objectIDs[i], objectIDs[j]); err != nil {
+				return Record{}, err
+			}
+		}
+	}
 
 	recordID := newID("R")
 	now := nowMS()
