@@ -28,6 +28,20 @@ func New(st *store.Store, secureCookie bool) http.Handler {
 	mux.HandleFunc("POST /api/login", s.login)
 	mux.HandleFunc("POST /api/logout", s.logout)
 	mux.HandleFunc("GET /api/me", s.authed(s.me))
+	mux.HandleFunc("GET /api/objects", s.authed(s.listObjects))
+	mux.HandleFunc("POST /api/objects", s.authed(s.createObject))
+	mux.HandleFunc("GET /api/objects/{id}", s.authed(s.getObject))
+	mux.HandleFunc("PATCH /api/objects/{id}", s.authed(s.updateObject))
+	mux.HandleFunc("GET /api/objects/{id}/records", s.authed(s.listObjectRecords))
+	mux.HandleFunc("POST /api/records", s.authed(s.createRecord))
+	mux.HandleFunc("GET /api/records/{id}", s.authed(s.getRecord))
+	mux.HandleFunc("PATCH /api/records/{id}", s.authed(s.updateRecord))
+	mux.HandleFunc("GET /api/photos/{id}", s.authed(s.getPhoto))
+	mux.HandleFunc("GET /api/search", s.authed(s.search))
+	mux.HandleFunc("GET /api/users", s.authed(s.listUsers))
+	mux.HandleFunc("GET /api/categories", s.authed(s.listCategories))
+	mux.HandleFunc("POST /api/categories", s.authed(s.saveCategory))
+	mux.HandleFunc("PATCH /api/categories/{name}", s.authed(s.setCategoryCommon))
 	return withOriginCheck(mux)
 }
 
@@ -148,4 +162,11 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	return dec.Decode(dst)
 }

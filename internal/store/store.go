@@ -41,4 +41,7 @@ func (s *Store) Close() error { return s.db.Close() }
 
 func (s *Store) FilesDir() string { return filepath.Join(s.dir, "files") }
 
+// NewID returns a random identifier with the given prefix.
+func NewID(prefix string) string { return newID(prefix) }
+
 func nowMS() int64 { return time.Now().UnixMilli() }
