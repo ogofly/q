@@ -17,6 +17,7 @@ const todoId = ref(String(route.query.todo || ''))
 const editing = ref(false)
 const contextObject = ref<QObject | null>(null)
 const initialName = ref(String(route.query.q || ''))
+const initialTag = ref('')
 const initialCategory = ref(String(route.query.category || ''))
 const startPhoto = ref(mode === 'photo')
 const loading = ref(true)
@@ -90,8 +91,13 @@ async function scanPhoto(event: Event) {
   try {
     scanCodes.value = await decodeBarcodes(file)
     if (scanCodes.value.length) {
+      const found = new Map<string, QObject>()
+      for (const code of scanCodes.value) {
+        for (const object of await api.search(code.text)) found.set(object.id, object)
+      }
       query.value = scanCodes.value[0].text
-      await search()
+      results.value = [...found.values()]
+      searched.value = true
     } else {
       error.value = '没有识别到码，可手动输入'
     }
@@ -113,7 +119,13 @@ function appendTo(object: QObject) {
 }
 
 function create() {
-  initialName.value = query.value.trim()
+  const value = query.value.trim()
+  if (/^T\d{5}$/i.test(value)) {
+    initialTag.value = value.toUpperCase()
+    initialName.value = ''
+  } else {
+    initialName.value = value
+  }
   editing.value = true
 }
 
@@ -148,6 +160,7 @@ function cancel() {
       :todo-id="todoId"
       :draft-id="draftId"
       :initial-name="initialName"
+      :initial-tag="initialTag"
       :initial-category="initialCategory"
       :start-photo="startPhoto"
       @saved="saved"

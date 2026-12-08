@@ -14,6 +14,7 @@ const props = defineProps<{
   todoId?: string
   draftId?: string
   initialName?: string
+  initialTag?: string
   startPhoto?: boolean
   initialCategory?: string
 }>()
@@ -24,10 +25,10 @@ const colors = ['#E5E7EB', '#FECACA', '#FED7AA', '#FEF08A', '#BBF7D0', '#BFDBFE'
 
 const categories = ref<Category[]>([])
 const users = ref<User[]>([])
-const kind = ref<ObjectKind>(props.object?.kind ?? 'unknown')
+const kind = ref<ObjectKind>(props.object?.kind ?? (props.initialTag ? 'item' : 'unknown'))
 const name = ref(props.object?.name ?? props.initialName ?? '')
 const category = ref(props.object?.category ?? props.initialCategory ?? '')
-const tagId = ref(props.object?.tagId ?? '')
+const tagId = ref(props.object?.tagId ?? props.initialTag ?? '')
 const title = ref('')
 const customType = ref(false)
 const customTypeValue = ref('')

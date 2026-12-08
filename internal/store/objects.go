@@ -251,7 +251,7 @@ func (s *Store) UpdateObject(ctx context.Context, id, userID string, p ObjectPat
 		sets = append(sets, "closed = ?")
 		args = append(args, boolInt(*p.Closed))
 	}
-	if len(sets) > 0 {
+	if len(sets) > 0 || p.KV != nil {
 		sets = append(sets, "updated_by = ?", "updated_at = ?")
 		args = append(args, userID, nowMS(), id)
 		if _, err := tx.ExecContext(ctx, `UPDATE objects SET `+strings.Join(sets, ", ")+` WHERE id = ?`, args...); err != nil {
