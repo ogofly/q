@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ArrowLeft, Camera, ImagePlus, Plus, Settings2, Trash2 } from 'lucide-vue-next'
 import { api } from '../lib/api'
 import { onColor } from '../lib/format'
+import { decodeBarcodes, type CodeRect } from '../lib/scan'
 import { deleteDraft, getDraft, putDraft } from '../lib/drafts'
 import { me } from '../lib/session'
 import { newId } from '../lib/id'
@@ -33,6 +34,8 @@ const customTypeValue = ref('')
 const kv = ref<KV[]>([{ key: '', value: '' }])
 const menuRow = ref(-1)
 const photos = ref<{ file: File; url: string }[]>([])
+const codes = ref<{ url: string; text: string; format: string; rect: CodeRect }[]>([])
+const decoding = ref(0)
 const extraIds = ref<string[]>([])
 const extraObjects = ref<QObject[]>([])
 const showExtras = ref(false)
@@ -247,14 +250,32 @@ function onPhotos(event: Event) {
       error.value = '单张图片不能超过 20MB'
       continue
     }
-    photos.value.push({ file, url: URL.createObjectURL(file) })
+    const url = URL.createObjectURL(file)
+    photos.value.push({ file, url })
+    decoding.value++
+    decodeBarcodes(file)
+      .then((found) => {
+        for (const code of found) codes.value.push({ url, ...code })
+      })
+      .catch(() => {
+        // decoding is best effort; saving is unaffected
+      })
+      .finally(() => decoding.value--)
   }
   input.value = ''
 }
 
+function fillCode(code: { text: string }) {
+  if (!kv.value.some((r) => r.value.trim() === code.text.trim())) {
+    kv.value.push({ key: '', value: code.text })
+  }
+}
+
 function removePhoto(index: number) {
-  URL.revokeObjectURL(photos.value[index].url)
+  const url = photos.value[index].url
+  URL.revokeObjectURL(url)
   photos.value.splice(index, 1)
+  codes.value = codes.value.filter((c) => c.url !== url)
 }
 
 async function save() {
@@ -339,6 +360,27 @@ async function save() {
     form.append('payload', JSON.stringify(payload))
     for (const photo of photos.value) form.append('photos', photo.file, photo.file.name)
     const record = await api.submitRecord(form)
+    if (codes.value.length && record.photos) {
+      await Promise.allSettled(
+        record.photos.map((photo, index) => {
+          const url = photos.value[index]?.url
+          const found = codes.value.filter((c) => c.url === url)
+          if (!found.length) return Promise.resolve()
+          return api.addRegions(
+            photo.id,
+            found.map((c) => ({
+              source: 'barcode',
+              x: c.rect.x,
+              y: c.rect.y,
+              w: c.rect.w,
+              h: c.rect.h,
+              codeType: c.format,
+              value: c.text,
+            })),
+          )
+        }),
+      )
+    }
     await finishDraft()
     emit('saved', record.objectIds[0])
   } catch (e) {
@@ -465,7 +507,20 @@ async function save() {
       </div>
       <input ref="cameraInput" type="file" accept="image/*" capture="environment" hidden @change="onPhotos" />
       <input ref="albumInput" type="file" accept="image/*" multiple hidden @change="onPhotos" />
-      <p class="text-xs text-muted">识别将在后续步骤接入；现在可以先保存原图。</p>
+      <p v-if="decoding" class="text-xs text-muted">识别中…</p>
+      <div v-if="codes.length" class="space-y-1">
+        <p class="text-xs text-muted">识别到 {{ codes.length }} 个码</p>
+        <div
+          v-for="(code, i) in codes"
+          :key="i"
+          class="flex items-center gap-2 rounded-lg border border-line bg-white px-2 py-1.5 text-xs"
+        >
+          <span class="min-w-0 flex-1 truncate">{{ code.text }}</span>
+          <span class="shrink-0 text-muted">{{ code.format }}</span>
+          <button class="shrink-0 text-primary" @click="fillCode(code)">填入</button>
+        </div>
+      </div>
+      <p v-else class="text-xs text-muted">保存时会随照片一起上传，识别失败不影响保存。</p>
     </div>
 
     <div class="space-y-2">

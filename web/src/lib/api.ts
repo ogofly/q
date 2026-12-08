@@ -92,6 +92,7 @@ export const api = {
   }) => request<Todo>('/api/todos', { method: 'POST', ...json(body) }),
   finishTodo: (id: string) => request<Todo>(`/api/todos/${encodeURIComponent(id)}/done`, { method: 'POST' }),
   reopenTodo: (id: string) => request<Todo>(`/api/todos/${encodeURIComponent(id)}/reopen`, { method: 'POST' }),
+  createTags: (count: number) => request<{ codes: string[] }>('/api/tags', { method: 'POST', ...json({ count }) }),
   setWatch: (id: string, on: boolean) =>
     request<void>(`/api/objects/${encodeURIComponent(id)}/watch`, { method: 'PUT', ...json({ on }) }),
 

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, FileText, Plus, Search } from 'lucide-vue-next'
+import { ArrowLeft, Camera, FileText, Plus, Search } from 'lucide-vue-next'
 import RecordEditor from '../components/RecordEditor.vue'
 import { api } from '../lib/api'
 import { getDraft } from '../lib/drafts'
+import { decodeBarcodes, type DetectedCode } from '../lib/scan'
 import { me } from '../lib/session'
 import type { QObject } from '../lib/types'
 
@@ -25,6 +26,8 @@ const query = ref(String(route.query.q || ''))
 const results = ref<QObject[]>([])
 const searched = ref(false)
 const searching = ref(false)
+const scanCodes = ref<DetectedCode[]>([])
+const scanning = ref(false)
 
 onMounted(async () => {
   if (draftId) {
@@ -75,6 +78,33 @@ async function search() {
   } finally {
     searching.value = false
   }
+}
+
+async function scanPhoto(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  scanning.value = true
+  error.value = ''
+  try {
+    scanCodes.value = await decodeBarcodes(file)
+    if (scanCodes.value.length) {
+      query.value = scanCodes.value[0].text
+      await search()
+    } else {
+      error.value = '没有识别到码，可手动输入'
+    }
+  } catch {
+    error.value = '识别失败，可手动输入'
+  } finally {
+    scanning.value = false
+  }
+}
+
+function pickCode(code: DetectedCode) {
+  query.value = code.text
+  search()
 }
 
 function appendTo(object: QObject) {
@@ -146,6 +176,24 @@ function cancel() {
         </label>
         <button type="submit" class="rounded-xl bg-primary px-4 text-sm font-medium text-white">查找</button>
       </form>
+
+      <label
+        class="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-line bg-white py-3 text-sm text-muted"
+      >
+        <Camera :size="16" /> {{ scanning ? '识别中…' : '拍照识别条码' }}
+        <input type="file" accept="image/*" capture="environment" hidden @change="scanPhoto" />
+      </label>
+
+      <div v-if="scanCodes.length" class="flex flex-wrap gap-2">
+        <button
+          v-for="(code, i) in scanCodes"
+          :key="i"
+          class="rounded-full border border-line bg-white px-3 py-1.5 text-xs"
+          @click="pickCode(code)"
+        >
+          {{ code.text }}
+        </button>
+      </div>
 
       <p v-if="error" class="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{{ error }}</p>
 

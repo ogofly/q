@@ -55,6 +55,7 @@ func New(st *store.Store, secureCookie bool) http.Handler {
 	mux.HandleFunc("POST /api/todos/{id}/done", s.authed(s.finishTodo))
 	mux.HandleFunc("POST /api/todos/{id}/reopen", s.authed(s.reopenTodo))
 	mux.HandleFunc("PUT /api/objects/{id}/watch", s.authed(s.setWatch))
+	mux.HandleFunc("POST /api/tags", s.authed(s.createTags))
 	return withOriginCheck(mux)
 }
 

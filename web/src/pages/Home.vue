@@ -57,9 +57,12 @@ function go(path: string) {
 
 <template>
   <section class="space-y-6">
-    <div>
-      <h1 class="text-2xl font-semibold">工作台</h1>
-      <p class="mt-1 text-sm text-muted">拍照、扫码、记录，然后衔接下一步。</p>
+    <div class="flex items-start justify-between gap-2">
+      <div>
+        <h1 class="text-2xl font-semibold">工作台</h1>
+        <p class="mt-1 text-sm text-muted">拍照、扫码、记录，然后衔接下一步。</p>
+      </div>
+      <button class="shrink-0 text-sm text-muted" @click="go('/settings/tags')">标签管理</button>
     </div>
 
     <form class="flex gap-2" @submit.prevent="runSearch">
