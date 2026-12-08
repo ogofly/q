@@ -1,13 +1,17 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ArrowLeft, Camera, ImagePlus, Plus, Settings2, Trash2 } from 'lucide-vue-next'
 import { api } from '../lib/api'
 import { onColor } from '../lib/format'
+import { deleteDraft, getDraft, putDraft } from '../lib/drafts'
+import { me } from '../lib/session'
+import { newId } from '../lib/id'
 import type { Category, KV, ObjectKind, QObject, User } from '../lib/types'
 
 const props = defineProps<{
   object?: QObject | null
   todoId?: string
+  draftId?: string
   initialName?: string
   startPhoto?: boolean
   initialCategory?: string
@@ -43,8 +47,8 @@ const nextTo = ref('')
 const nextText = ref('')
 const nextDue = ref('')
 
-const idempotencyKey =
-  typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`
+const draftKey = ref(props.draftId || newId('draft-'))
+const idempotencyKey = newId()
 
 const scope = computed(() =>
   props.object
@@ -58,6 +62,7 @@ onMounted(async () => {
     categories.value = cats
     users.value = people
     extraObjects.value = objects.filter((o) => o.id !== props.object?.id).slice(0, 30)
+    if (props.draftId) await hydrate()
     await loadTemplate()
     if (props.startPhoto) cameraInput.value?.click()
   } catch {
@@ -88,6 +93,84 @@ const canSave = computed(() => {
     photos.value.length > 0
   )
 })
+
+async function hydrate() {
+  try {
+    const draft = await getDraft(props.draftId || '')
+    if (!draft || draft.userId !== me.value?.id) return
+    kind.value = draft.kind
+    name.value = draft.name
+    category.value = draft.category
+    tagId.value = draft.tagId
+    title.value = draft.title
+    kv.value = draft.kv.length ? draft.kv : [{ key: '', value: '' }]
+    extraIds.value = draft.extraIds
+    photos.value = draft.photos.map((p) => {
+      const file = new File([p.blob], p.name, { type: p.type })
+      return { file, url: URL.createObjectURL(file) }
+    })
+  } catch {
+    // drafts are best effort
+  }
+}
+
+let finished = false
+
+async function saveDraft() {
+  if (finished || !me.value) return
+  const has =
+    kv.value.some((r) => r.key.trim() || r.value.trim()) ||
+    photos.value.length > 0 ||
+    !!name.value.trim() ||
+    !!title.value.trim() ||
+    !!tagId.value.trim()
+  if (!has) return
+  try {
+    await putDraft({
+      id: draftKey.value,
+      userId: me.value.id,
+      updatedAt: Date.now(),
+      objectId: props.object?.id,
+      todoId: props.todoId,
+      kind: kind.value,
+      name: name.value,
+      category: category.value,
+      tagId: tagId.value,
+      title: title.value,
+      kv: kv.value.map((r) => ({ key: r.key, value: r.value, color: r.color })),
+      photos: photos.value.map((p) => ({
+        name: p.file.name,
+        type: p.file.type || 'application/octet-stream',
+        blob: p.file,
+      })),
+      extraIds: extraIds.value,
+    })
+  } catch {
+    // IndexedDB may be unavailable; saving the record still works
+  }
+}
+
+async function finishDraft() {
+  finished = true
+  window.clearTimeout(draftTimer)
+  try {
+    await deleteDraft(draftKey.value)
+  } catch {
+    // ignore
+  }
+}
+
+onBeforeUnmount(() => window.clearTimeout(draftTimer))
+
+let draftTimer: number | undefined
+watch(
+  [kind, name, category, tagId, title, kv, photos, extraIds],
+  () => {
+    window.clearTimeout(draftTimer)
+    draftTimer = window.setTimeout(saveDraft, 700)
+  },
+  { deep: true },
+)
 
 let templateTimer: number | undefined
 watch(scope, () => {
@@ -210,6 +293,7 @@ async function save() {
         })
       }
       await api.finishTodo(props.todoId)
+      await finishDraft()
       emit('saved', props.object?.id || '')
       return
     }
@@ -222,6 +306,7 @@ async function save() {
         tagId: tagId.value.trim(),
         kv: cleanKV,
       })
+      await finishDraft()
       emit('saved', created.id)
       return
     }
@@ -254,9 +339,11 @@ async function save() {
     form.append('payload', JSON.stringify(payload))
     for (const photo of photos.value) form.append('photos', photo.file, photo.file.name)
     const record = await api.submitRecord(form)
+    await finishDraft()
     emit('saved', record.objectIds[0])
   } catch (e) {
     error.value = e instanceof Error ? e.message : '保存失败'
+    await saveDraft()
   } finally {
     busy.value = false
   }

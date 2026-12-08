@@ -3,7 +3,9 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Camera, ChevronRight, Plus, ScanLine, Search } from 'lucide-vue-next'
 import { api } from '../lib/api'
+import { listDrafts } from '../lib/drafts'
 import { dateLabel } from '../lib/format'
+import { me } from '../lib/session'
 import type { Category, QObject, Todo } from '../lib/types'
 
 const router = useRouter()
@@ -11,17 +13,20 @@ const q = ref('')
 const categories = ref<Category[]>([])
 const todos = ref<Todo[]>([])
 const watched = ref<QObject[]>([])
+const draftCount = ref(0)
 
 onMounted(async () => {
   try {
-    const [cats, myTodos, watchedObjects] = await Promise.all([
+    const [cats, myTodos, watchedObjects, drafts] = await Promise.all([
       api.categories(),
       api.todos('mine'),
       api.objects({ watch: true }),
+      me.value ? listDrafts(me.value.id) : Promise.resolve([]),
     ])
     categories.value = cats
     todos.value = myTodos.filter((t) => !t.done)
     watched.value = watchedObjects
+    draftCount.value = drafts.length
   } catch {
     // optional home data
   }
@@ -69,6 +74,15 @@ function go(path: string) {
       </label>
       <button type="submit" class="rounded-xl bg-primary px-4 text-sm font-medium text-white">查找</button>
     </form>
+
+    <button
+      v-if="draftCount"
+      class="flex w-full items-center justify-between rounded-xl border border-line bg-white px-4 py-2.5 text-sm"
+      @click="go('/drafts')"
+    >
+      <span>继续未提交的记录</span>
+      <span class="text-muted">{{ draftCount }} 份</span>
+    </button>
 
     <div class="grid grid-cols-3 gap-2">
       <button

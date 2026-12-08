@@ -4,12 +4,15 @@ import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, FileText, Plus, Search } from 'lucide-vue-next'
 import RecordEditor from '../components/RecordEditor.vue'
 import { api } from '../lib/api'
+import { getDraft } from '../lib/drafts'
+import { me } from '../lib/session'
 import type { QObject } from '../lib/types'
 
 const route = useRoute()
 const router = useRouter()
 const mode = String(route.query.mode || '')
-const todoId = String(route.query.todo || '')
+const draftId = String(route.query.draft || '')
+const todoId = ref(String(route.query.todo || ''))
 const editing = ref(false)
 const contextObject = ref<QObject | null>(null)
 const initialName = ref(String(route.query.q || ''))
@@ -24,6 +27,23 @@ const searched = ref(false)
 const searching = ref(false)
 
 onMounted(async () => {
+  if (draftId) {
+    try {
+      const draft = await getDraft(draftId)
+      if (draft && draft.userId === me.value?.id) {
+        if (draft.objectId) contextObject.value = await api.object(draft.objectId)
+        todoId.value = draft.todoId || ''
+        editing.value = true
+      } else {
+        error.value = '草稿不存在或不属于当前账号'
+      }
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : '草稿加载失败'
+    } finally {
+      loading.value = false
+    }
+    return
+  }
   const objectId = String(route.query.object || '')
   if (objectId) {
     try {
@@ -96,6 +116,7 @@ function cancel() {
       v-else-if="editing"
       :object="contextObject"
       :todo-id="todoId"
+      :draft-id="draftId"
       :initial-name="initialName"
       :initial-category="initialCategory"
       :start-photo="startPhoto"
