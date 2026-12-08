@@ -110,6 +110,34 @@ func TestPasswordResetAndDisable(t *testing.T) {
 	}
 }
 
+func TestSessionLifecycle(t *testing.T) {
+	s := mustOpen(t)
+	ctx := context.Background()
+	u, err := s.CreateUser(ctx, "chenxiao", "陈晓", "发货", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateSession(ctx, u.ID, "expired", nowMS()-1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SessionUser(ctx, "expired", nowMS()); !errors.Is(err, ErrNoSession) {
+		t.Fatalf("expired session err = %v", err)
+	}
+	if err := s.CreateSession(ctx, u.ID, "live", nowMS()+60000); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.SessionUser(ctx, "live", nowMS())
+	if err != nil || got.ID != u.ID {
+		t.Fatalf("live session = %+v, %v", got, err)
+	}
+	if err := s.DeleteSession(ctx, "live"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SessionUser(ctx, "live", nowMS()); !errors.Is(err, ErrNoSession) {
+		t.Fatalf("deleted session err = %v", err)
+	}
+}
+
 func TestTagIDsAreSequential(t *testing.T) {
 	s := mustOpen(t)
 	ctx := context.Background()

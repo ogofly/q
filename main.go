@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"q/internal/api"
 	"q/internal/store"
 )
 
@@ -22,16 +23,17 @@ import (
 //go:embed web/placeholder.html all:web/dist
 var assets embed.FS
 
-func newHandler() http.Handler {
+func newHandler(st *store.Store, secureCookie bool) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 	})
-	// Keep unknown APIs from being handled as frontend pages.
-	mux.HandleFunc("/api/", http.NotFound)
-	mux.HandleFunc("/api", http.NotFound)
+	// Business APIs live behind their own router; unknown APIs still 404.
+	business := api.New(st, secureCookie)
+	mux.Handle("/api/", business)
+	mux.Handle("/api", business)
 
 	if _, err := fs.Stat(assets, "web/dist/index.html"); err == nil {
 		dist, err := fs.Sub(assets, "web/dist")
@@ -80,6 +82,7 @@ func serve(args []string) error {
 	data := flags.String("data", "./data", "data directory")
 	cert := flags.String("tls-cert", "", "TLS certificate file (optional)")
 	key := flags.String("tls-key", "", "TLS key file (optional)")
+	secureCookie := flags.Bool("secure-cookie", false, "mark the session cookie Secure (set when TLS terminates upstream)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -91,9 +94,10 @@ func serve(args []string) error {
 		return err
 	}
 	defer st.Close()
+	secure := *secureCookie || *cert != ""
 	server := &http.Server{
 		Addr:              *addr,
-		Handler:           newHandler(),
+		Handler:           newHandler(st, secure),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	slog.Info("Q listening", "addr", *addr, "data", *data, "tls", *cert != "")
