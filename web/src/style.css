@@ -1,12 +1,38 @@
 @import "tailwindcss";
 
-:root {
-  font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
-  color: #202923;
-  background: #f5f6f4;
-  font-synthesis: none;
+@theme {
+  --color-ink: #202923;
+  --color-muted: #64746a;
+  --color-paper: #f5f6f4;
+  --color-line: #dfe6e0;
+  --color-primary: #245b43;
+  --color-primary-soft: #e7efe9;
 }
 
-body { margin: 0; min-width: 0; }
-button { cursor: pointer; }
-button:disabled { cursor: default; }
+:root {
+  font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: var(--color-ink);
+  background: var(--color-paper);
+  font-synthesis: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  margin: 0;
+  min-width: 0;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+input,
+textarea,
+select {
+  font: inherit;
+}

@@ -1,0 +1,85 @@
+import type { Category, ObjectKind, Photo, Pin, QObject, RecordItem, Region, User } from './types'
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message)
+    this.name = 'ApiError'
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(path, { credentials: 'same-origin', ...init })
+  if (!res.ok) {
+    let message = `请求失败（${res.status}）`
+    try {
+      const body = (await res.json()) as { error?: string }
+      if (body?.error) message = body.error
+    } catch {
+      // keep the status message
+    }
+    throw new ApiError(res.status, message)
+  }
+  if (res.status === 204) return undefined as T
+  return (await res.json()) as T
+}
+
+function json(body: unknown): RequestInit {
+  return { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+}
+
+export interface ObjectPatch {
+  kind?: ObjectKind
+  category?: string
+  name?: string
+  tagId?: string
+  closed?: boolean
+  kv?: { key: string; value: string; color?: string }[]
+}
+
+export const api = {
+  me: () => request<User>('/api/me'),
+  login: (username: string, password: string) =>
+    request<User>('/api/login', { method: 'POST', ...json({ username, password }) }),
+  logout: () => request<void>('/api/logout', { method: 'POST' }),
+
+  objects: (params: { kind?: string; category?: string } = {}) => {
+    const query = new URLSearchParams()
+    if (params.kind) query.set('kind', params.kind)
+    if (params.category) query.set('category', params.category)
+    const suffix = query.toString()
+    return request<QObject[]>(`/api/objects${suffix ? `?${suffix}` : ''}`)
+  },
+  object: (id: string) => request<QObject>(`/api/objects/${encodeURIComponent(id)}`),
+  updateObject: (id: string, patch: ObjectPatch) =>
+    request<QObject>(`/api/objects/${encodeURIComponent(id)}`, { method: 'PATCH', ...json(patch) }),
+  addPins: (id: string, pins: Pin[]) =>
+    request<QObject>(`/api/objects/${encodeURIComponent(id)}/pins`, { method: 'PUT', ...json({ pins }) }),
+  relate: (id: string, otherId: string) =>
+    request<void>(`/api/objects/${encodeURIComponent(id)}/relations`, { method: 'POST', ...json({ otherId }) }),
+  unrelate: (id: string, otherId: string) =>
+    request<void>(`/api/objects/${encodeURIComponent(id)}/relations/${encodeURIComponent(otherId)}`, {
+      method: 'DELETE',
+    }),
+
+  search: (q: string) => request<QObject[]>(`/api/search?q=${encodeURIComponent(q)}`),
+  categories: () => request<Category[]>('/api/categories'),
+  users: () => request<User[]>('/api/users'),
+
+  records: (objectId: string) =>
+    request<RecordItem[]>(`/api/objects/${encodeURIComponent(objectId)}/records`),
+  submitRecord: (form: FormData) => request<RecordItem>('/api/records', { method: 'POST', body: form }),
+
+  photoUrl: (photo: Photo | string) =>
+    `/api/photos/${encodeURIComponent(typeof photo === 'string' ? photo : photo.id)}`,
+  regions: (photoId: string) => request<Region[]>(`/api/photos/${encodeURIComponent(photoId)}/regions`),
+  addRegions: (photoId: string, regions: Partial<Region>[]) =>
+    request<Region[]>(`/api/photos/${encodeURIComponent(photoId)}/regions`, {
+      method: 'POST',
+      ...json({ regions }),
+    }),
+  deleteRegion: (regionId: string) =>
+    request<void>(`/api/regions/${encodeURIComponent(regionId)}`, { method: 'DELETE' }),
+}

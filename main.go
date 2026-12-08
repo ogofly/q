@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path"
 	"strings"
 	"time"
 
@@ -40,7 +41,23 @@ func newHandler(st *store.Store, secureCookie bool) http.Handler {
 		if err != nil {
 			panic(err)
 		}
-		mux.Handle("/", http.FileServer(http.FS(dist)))
+		fileServer := http.FileServer(http.FS(dist))
+		mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			name := path.Clean(strings.TrimPrefix(r.URL.Path, "/"))
+			if name == "." || name == "" {
+				serveIndex(w, dist)
+				return
+			}
+			if info, err := fs.Stat(dist, name); err == nil && !info.IsDir() {
+				if strings.HasPrefix(name, "assets/") {
+					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				}
+				fileServer.ServeHTTP(w, r)
+				return
+			}
+			// Client-side routes fall back to the app shell.
+			serveIndex(w, dist)
+		}))
 	} else {
 		mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 			page, err := assets.ReadFile("web/placeholder.html")
@@ -53,6 +70,17 @@ func newHandler(st *store.Store, secureCookie bool) http.Handler {
 		})
 	}
 	return mux
+}
+
+func serveIndex(w http.ResponseWriter, dist fs.FS) {
+	page, err := fs.ReadFile(dist, "index.html")
+	if err != nil {
+		http.Error(w, "frontend unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(page)
 }
 
 func main() {
