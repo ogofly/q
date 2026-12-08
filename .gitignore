@@ -1,0 +1,8 @@
+/data/
+/bin/
+/web/node_modules/
+/web/dist/*
+!/web/dist/.gitkeep
+*.log
+.env
+.DS_Store

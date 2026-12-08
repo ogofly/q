@@ -1,0 +1,12 @@
+@import "tailwindcss";
+
+:root {
+  font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: #202923;
+  background: #f5f6f4;
+  font-synthesis: none;
+}
+
+body { margin: 0; min-width: 0; }
+button { cursor: pointer; }
+button:disabled { cursor: default; }
