@@ -97,8 +97,10 @@ func run(args []string) error {
 			return serve(args[1:])
 		case "user":
 			return userCmd(args[1:])
+		case "seed-demo":
+			return seedDemo(args[1:])
 		default:
-			return fmt.Errorf("未知命令 %q（可用：serve、user）", args[0])
+			return fmt.Errorf("未知命令 %q（可用：serve、user、seed-demo）", args[0])
 		}
 	}
 	return serve(args)
