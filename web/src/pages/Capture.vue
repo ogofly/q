@@ -1,18 +1,171 @@
 <script setup lang="ts">
-import { useRouter } from 'vue-router'
-import { ArrowLeft } from 'lucide-vue-next'
+import { onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ArrowLeft, FileText, Plus, Search } from 'lucide-vue-next'
+import RecordEditor from '../components/RecordEditor.vue'
+import { api } from '../lib/api'
+import type { QObject } from '../lib/types'
 
+const route = useRoute()
 const router = useRouter()
+const mode = String(route.query.mode || '')
+const editing = ref(false)
+const contextObject = ref<QObject | null>(null)
+const initialName = ref(String(route.query.q || ''))
+const initialCategory = ref(String(route.query.category || ''))
+const startPhoto = ref(mode === 'photo')
+const loading = ref(true)
+const error = ref('')
+
+const query = ref(String(route.query.q || ''))
+const results = ref<QObject[]>([])
+const searched = ref(false)
+const searching = ref(false)
+
+onMounted(async () => {
+  const objectId = String(route.query.object || '')
+  if (objectId) {
+    try {
+      contextObject.value = await api.object(objectId)
+      editing.value = true
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : '对象加载失败'
+    } finally {
+      loading.value = false
+    }
+    return
+  }
+  loading.value = false
+  if (mode !== 'scan') {
+    editing.value = true
+  }
+})
+
+async function search() {
+  const value = query.value.trim()
+  if (!value) return
+  searching.value = true
+  error.value = ''
+  try {
+    results.value = await api.search(value)
+    searched.value = true
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '查找失败'
+  } finally {
+    searching.value = false
+  }
+}
+
+function appendTo(object: QObject) {
+  contextObject.value = object
+  editing.value = true
+}
+
+function create() {
+  initialName.value = query.value.trim()
+  editing.value = true
+}
+
+function saved(objectId: string) {
+  router.push(`/objects/${encodeURIComponent(objectId)}`)
+}
+
+function cancel() {
+  if (contextObject.value) {
+    router.push(`/objects/${encodeURIComponent(contextObject.value.id)}`)
+    return
+  }
+  if (mode === 'scan') {
+    editing.value = false
+    return
+  }
+  router.push('/')
+}
 </script>
 
 <template>
-  <section class="space-y-4">
-    <button class="flex items-center gap-1 text-sm text-muted" @click="router.back()">
-      <ArrowLeft :size="16" /> 返回
-    </button>
-    <div class="rounded-2xl border border-line bg-white px-4 py-10 text-center">
-      <h1 class="font-medium">记录编辑器</h1>
-      <p class="mt-2 text-sm text-muted">正在接入拍照、识别、信息填写与交接。</p>
+  <section>
+    <p v-if="loading" class="py-10 text-center text-sm text-muted">加载中…</p>
+
+    <RecordEditor
+      v-else-if="editing"
+      :object="contextObject"
+      :initial-name="initialName"
+      :initial-category="initialCategory"
+      :start-photo="startPhoto"
+      @saved="saved"
+      @cancel="cancel"
+    />
+
+    <div v-else class="space-y-4">
+      <button class="flex items-center gap-1 text-sm text-muted" @click="router.back()">
+        <ArrowLeft :size="16" /> 返回
+      </button>
+
+      <div>
+        <h1 class="text-xl font-semibold">扫一扫</h1>
+        <p class="mt-1 text-sm text-muted">实时扫码尚未接入，可先输入标签、单号或关键词查找。</p>
+      </div>
+
+      <form class="flex gap-2" @submit.prevent="search">
+        <label class="relative flex-1">
+          <Search :size="18" class="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
+          <input
+            v-model="query"
+            class="w-full rounded-xl border border-line bg-white py-2.5 pl-10 pr-3 outline-none focus:border-primary"
+            placeholder="T00821、SF1234567890、客户名称"
+            autofocus
+          />
+        </label>
+        <button type="submit" class="rounded-xl bg-primary px-4 text-sm font-medium text-white">查找</button>
+      </form>
+
+      <p v-if="error" class="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{{ error }}</p>
+
+      <div v-if="searching" class="py-8 text-center text-sm text-muted">查找中…</div>
+      <template v-else-if="searched">
+        <div v-if="!results.length" class="rounded-2xl border border-line bg-white px-4 py-8 text-center text-sm text-muted">
+          没有匹配结果，可以直接新建
+        </div>
+        <div v-else class="overflow-hidden rounded-2xl border border-line bg-white">
+          <div
+            v-for="object in results"
+            :key="object.id"
+            class="border-b border-line p-3 last:border-0"
+          >
+            <div class="flex items-start gap-2">
+              <span class="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-paper text-muted">
+                <FileText :size="16" />
+              </span>
+              <div class="min-w-0 flex-1">
+                <p class="truncate font-medium">{{ object.name || object.id }}</p>
+                <p class="mt-0.5 truncate text-xs text-muted">
+                  {{ object.tagId || object.id }} · {{ object.category || '未分类' }}
+                </p>
+                <p v-for="m in object.matched" :key="m" class="mt-1 truncate text-xs text-primary">{{ m }}</p>
+              </div>
+            </div>
+            <div class="mt-2 flex gap-2">
+              <button
+                class="flex-1 rounded-lg border border-line py-1.5 text-sm"
+                @click="router.push(`/objects/${encodeURIComponent(object.id)}`)"
+              >
+                打开
+              </button>
+              <button class="flex-1 rounded-lg bg-primary-soft py-1.5 text-sm text-primary" @click="appendTo(object)">
+                追加记录
+              </button>
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <button
+        class="flex w-full items-center justify-center gap-1 rounded-xl border border-dashed border-line bg-white py-3 text-sm text-primary"
+        @click="create"
+      >
+        <Plus :size="16" /> 新建{{ query ? `「${query}」` : '事物' }}
+      </button>
     </div>
   </section>
 </template>

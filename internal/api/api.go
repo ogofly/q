@@ -48,6 +48,13 @@ func New(st *store.Store, secureCookie bool) http.Handler {
 	mux.HandleFunc("GET /api/categories", s.authed(s.listCategories))
 	mux.HandleFunc("POST /api/categories", s.authed(s.saveCategory))
 	mux.HandleFunc("PATCH /api/categories/{name}", s.authed(s.setCategoryCommon))
+	mux.HandleFunc("GET /api/templates", s.authed(s.getTemplate))
+	mux.HandleFunc("POST /api/templates", s.authed(s.saveTemplate))
+	mux.HandleFunc("GET /api/todos", s.authed(s.listTodos))
+	mux.HandleFunc("POST /api/todos", s.authed(s.createTodo))
+	mux.HandleFunc("POST /api/todos/{id}/done", s.authed(s.finishTodo))
+	mux.HandleFunc("POST /api/todos/{id}/reopen", s.authed(s.reopenTodo))
+	mux.HandleFunc("PUT /api/objects/{id}/watch", s.authed(s.setWatch))
 	return withOriginCheck(mux)
 }
 

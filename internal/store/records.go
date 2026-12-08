@@ -47,6 +47,10 @@ type RecordInput struct {
 	Photos         []PhotoMeta
 	IdempotencyKey string
 	UserID         string
+	TemplateScope  string
+	FieldKeys      []Field
+	CompleteTodoID string
+	NextTodo       *TodoInput
 }
 
 type RecordPatch struct {
@@ -136,6 +140,43 @@ func (s *Store) CreateRecord(ctx context.Context, in RecordInput) (Record, error
 	if in.IdempotencyKey != "" {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO submissions (idempotency_key, record_id, created_at) VALUES (?, ?, ?)`,
 			in.IdempotencyKey, recordID, now); err != nil {
+			return Record{}, err
+		}
+	}
+	fields := in.FieldKeys
+	if len(fields) == 0 {
+		for _, row := range kv {
+			if row.Key != "" {
+				fields = append(fields, Field{Key: row.Key, Color: row.Color})
+			}
+		}
+	}
+	if err := updateRecentTemplate(ctx, tx, in.TemplateScope, fields); err != nil {
+		return Record{}, err
+	}
+	if in.CompleteTodoID != "" {
+		res, err := tx.ExecContext(ctx, `UPDATE todos SET done = 1, done_by = ?, done_at = ? WHERE id = ?`,
+			in.UserID, now, in.CompleteTodoID)
+		if err != nil {
+			return Record{}, err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return Record{}, err
+		}
+		if n == 0 {
+			return Record{}, ErrTodoNotFound
+		}
+	}
+	if in.NextTodo != nil {
+		next := *in.NextTodo
+		if len(next.ObjectIDs) == 0 {
+			next.ObjectIDs = objectIDs
+		}
+		if next.TargetObjectID == "" && len(objectIDs) > 0 {
+			next.TargetObjectID = objectIDs[0]
+		}
+		if _, err := createTodoTx(ctx, tx, in.UserID, next); err != nil {
 			return Record{}, err
 		}
 	}

@@ -53,6 +53,13 @@ export const api = {
     return request<QObject[]>(`/api/objects${suffix ? `?${suffix}` : ''}`)
   },
   object: (id: string) => request<QObject>(`/api/objects/${encodeURIComponent(id)}`),
+  createObject: (body: {
+    kind: string
+    category?: string
+    name?: string
+    tagId?: string
+    kv?: { key: string; value: string; color?: string }[]
+  }) => request<QObject>('/api/objects', { method: 'POST', ...json(body) }),
   updateObject: (id: string, patch: ObjectPatch) =>
     request<QObject>(`/api/objects/${encodeURIComponent(id)}`, { method: 'PATCH', ...json(patch) }),
   addPins: (id: string, pins: Pin[]) =>

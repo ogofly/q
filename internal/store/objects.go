@@ -44,6 +44,7 @@ type Object struct {
 	KV        []KV        `json:"kv,omitempty"`
 	Pins      []Pin       `json:"pins,omitempty"`
 	Related   []ObjectRef `json:"related,omitempty"`
+	Watchers  []string    `json:"watchers,omitempty"`
 	Matched   []string    `json:"matched,omitempty"`
 }
 
@@ -127,6 +128,21 @@ func createObjectTx(ctx context.Context, tx *sql.Tx, in ObjectInput) (string, er
 	if err := touchCategory(ctx, tx, in.Category); err != nil {
 		return "", err
 	}
+	var fields []Field
+	for _, row := range kv {
+		if row.Key != "" {
+			fields = append(fields, Field{Key: row.Key, Color: row.Color})
+		}
+	}
+	if err := updateRecentTemplate(ctx, tx, NewObjectScope(in.Kind, in.Category), fields); err != nil {
+		return "", err
+	}
+	if in.Kind == "case" {
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO watches (object_id, user_id, created_at) VALUES (?, ?, ?)`,
+			id, in.UserID, now); err != nil {
+			return "", err
+		}
+	}
 	return id, nil
 }
 
@@ -146,6 +162,9 @@ func (s *Store) GetObject(ctx context.Context, id string) (Object, error) {
 		return Object{}, err
 	}
 	if o.Related, err = s.relatedObjects(ctx, id); err != nil {
+		return Object{}, err
+	}
+	if o.Watchers, err = s.watchers(ctx, id); err != nil {
 		return Object{}, err
 	}
 	return o, nil

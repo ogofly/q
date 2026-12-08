@@ -32,10 +32,13 @@ func (s *Server) createRecord(w http.ResponseWriter, r *http.Request) {
 	defer r.MultipartForm.RemoveAll()
 
 	var in struct {
-		IdempotencyKey string     `json:"idempotencyKey"`
-		Title          string     `json:"title"`
-		KV             []store.KV `json:"kv"`
-		ObjectIDs      []string   `json:"objectIds"`
+		IdempotencyKey string        `json:"idempotencyKey"`
+		Title          string        `json:"title"`
+		KV             []store.KV    `json:"kv"`
+		ObjectIDs      []string      `json:"objectIds"`
+		TemplateScope  string        `json:"templateScope"`
+		FieldKeys      []store.Field `json:"fieldKeys"`
+		CompleteTodoID string        `json:"completeTodoId"`
 		NewObjects     []struct {
 			Kind     string     `json:"kind"`
 			Category string     `json:"category"`
@@ -43,6 +46,14 @@ func (s *Server) createRecord(w http.ResponseWriter, r *http.Request) {
 			TagID    string     `json:"tagId"`
 			KV       []store.KV `json:"kv"`
 		} `json:"newObjects"`
+		NextTodo *struct {
+			Text           string   `json:"text"`
+			To             string   `json:"to"`
+			Due            string   `json:"due"`
+			Action         string   `json:"action"`
+			TargetObjectID string   `json:"targetObjectId"`
+			ObjectIDs      []string `json:"objectIds"`
+		} `json:"nextTodo"`
 	}
 	dec := json.NewDecoder(strings.NewReader(r.FormValue("payload")))
 	dec.DisallowUnknownFields()
@@ -77,9 +88,19 @@ func (s *Server) createRecord(w http.ResponseWriter, r *http.Request) {
 			Kind: draft.Kind, Category: draft.Category, Name: draft.Name, TagID: draft.TagID, KV: draft.KV,
 		})
 	}
+	var nextTodo *store.TodoInput
+	if in.NextTodo != nil {
+		nextTodo = &store.TodoInput{
+			Text: in.NextTodo.Text, To: in.NextTodo.To, Due: in.NextTodo.Due,
+			Action: in.NextTodo.Action, TargetObjectID: in.NextTodo.TargetObjectID,
+			ObjectIDs: in.NextTodo.ObjectIDs,
+		}
+	}
 	rec, err := s.store.CreateRecord(r.Context(), store.RecordInput{
 		Title: in.Title, KV: in.KV, ObjectIDs: in.ObjectIDs, NewObjects: newObjects,
 		Photos: metas, IdempotencyKey: in.IdempotencyKey, UserID: currentUser(r).ID,
+		TemplateScope: in.TemplateScope, FieldKeys: in.FieldKeys,
+		CompleteTodoID: in.CompleteTodoID, NextTodo: nextTodo,
 	})
 	if err != nil {
 		removeFiles(written)

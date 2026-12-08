@@ -10,7 +10,13 @@ import (
 )
 
 func (s *Server) listObjects(w http.ResponseWriter, r *http.Request) {
-	objects, err := s.store.ListObjects(r.Context(), r.URL.Query().Get("kind"), r.URL.Query().Get("category"))
+	var objects []store.Object
+	var err error
+	if r.URL.Query().Get("watch") == "1" {
+		objects, err = s.store.ListWatchedObjects(r.Context(), currentUser(r).ID)
+	} else {
+		objects, err = s.store.ListObjects(r.Context(), r.URL.Query().Get("kind"), r.URL.Query().Get("category"))
+	}
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -139,7 +145,7 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, bad.Msg)
 	case errors.Is(err, store.ErrObjectNotFound), errors.Is(err, store.ErrUserNotFound),
 		errors.Is(err, store.ErrRecordNotFound), errors.Is(err, store.ErrPhotoNotFound),
-		errors.Is(err, store.ErrRegionNotFound), errors.Is(err, sql.ErrNoRows):
+		errors.Is(err, store.ErrRegionNotFound), errors.Is(err, store.ErrTodoNotFound), errors.Is(err, sql.ErrNoRows):
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, store.ErrTagTaken):
 		writeError(w, http.StatusConflict, err.Error())
