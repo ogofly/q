@@ -7,73 +7,144 @@
 | 文件 | 用途 |
 |---|---|
 | [AGENTS.md](AGENTS.md) | 编码 Agent 的开发约束与工作方式 |
-| [docs/design.md](docs/design.md) | V1.3 完整设计规格、首期技术决策、业务示例与验收清单（需求唯一依据） |
-| [docs/prototype/q-prototype-v8.html](docs/prototype/q-prototype-v8.html) | V8 单文件交互原型，直接在浏览器打开，体验预置用户、业务流程和 KV/图片编辑 |
+| [docs/design.md](docs/design.md) | V1.3 完整设计规格、技术决策与验收清单（需求唯一依据） |
+| [docs/prototype/q-prototype-v8.html](docs/prototype/q-prototype-v8.html) | V8 单文件交互原型，仅交互参考 |
 
-设计文档优先于原型。V8 保留原始文件，可能仍有通知、演示身份切换等过时或模拟行为；它不是正式业务代码，也不由应用服务器公开提供。原型标题中遗留的旧版本字样不代表文件版本。正式应用不实现消息提醒、角色权限、LLM 或 Agent。保留成员登录，所有登录成员可进行相同业务操作。
+设计文档优先于原型。原型中的模拟登录、模拟识别和 LocalStorage 业务存储都不是正式实现。
 
 ## 当前状态
 
-这是交给 Codex 等编码 Agent 的**启动骨架，不是已完成的 Q**。
+已实现阶段 1-3 的核心闭环：
 
-- 已提供：Go HTTP 服务、`GET /api/health`、内嵌前端入口、Go 测试、Vue 3 / TS / Vite / Tailwind 起始页、构建及检查命令。
-- 尚未实现：账号登录、SQLite 持久化、业务页面及 API、图片保存、条码/OCR、PWA、草稿、标签/模板/待办等。具体实现顺序和验收以设计文档为准。
-- 采用按需引入的方式，不在空骨架中提前安装 SQLite、sqlc、goose、识别库、PWA 插件等。实现首次持久化时引入 SQLite 驱动及迁移工具，同时建立真实数据库测试；前端路由和图标等在实际使用时引入。
+- Go + SQLite（modernc，WAL、外键、FULL）持久化，内嵌 SQL 迁移，单二进制交付。
+- 本地账号 + Argon2id + Cookie 会话；所有登录成员权限一致；未登录不能访问业务 API 和原图。
+- 对象/记录/图片/关联/搜索：一条记录关联多对象不复制，中文子串搜索，原图按字节保存。
+- 标签只是 `T` 开头的编号：生成、二维码打印、绑定唯一性由数据库保证。
+- 统一记录编辑器：记录类型、拍照/相册、KV 行内编辑、背景色与对比度、模板（常用/最近）、草稿。
+- 分类、共享模板、待办、完成/交接、关注、结束事项。
+- 照片条码识别：zxing-wasm 本地 WASM，一图多码，坐标归一化保存到图片区域。
+- IndexedDB 多草稿，按账号隔离，保存失败保留、可恢复。
+
+尚未实现（后续阶段）：
+
+- 实时摄像头扫码（当前为拍照/选图识别，需要 HTTPS 后才能加 `getUserMedia`）。
+- 浏览器 OCR（PaddleOCR.js）与真机兼容性记录。
+- PWA Manifest / Service Worker、安装与离线壳。
+- 消息、提醒、轮询、推送、离线业务同步、角色权限、审计系统。
 
 ## 本地启动
 
-需要 Go（骨架以 Go 1.23 为最低语言版本；正式开发请使用受支持的稳定 Go 版本）、Node.js 22.12+、npm。Makefile 便于 Linux/macOS 或 WSL 操作，下面也给出原生命令。
+需要 Go 1.27.4（`go.mod` 锁定语言版本）、Node.js 22.12+、npm。
 
-只运行 Go 服务，无需下载第三方依赖：
+首次安装依赖：
+
+```sh
+cd web && npm install && cd ..
+```
+
+生成演示数据（四账号 + 六环节示例）：
+
+```sh
+go run . seed-demo
+```
+
+演示账号（密码相同，仅用于本地/演示环境）：
+
+```text
+liumin 刘敏（销售）
+wangming 王明（仓库）
+zhanggong 张工（技术）
+chenxiao 陈晓（发货）
+密码：q-demo-2026
+```
+
+只运行后端：
 
 ```sh
 go run .
+# 打开 http://127.0.0.1:8080
 ```
 
-访问 `http://127.0.0.1:8080`，未构建前端时显示明确的开发占位页；`http://127.0.0.1:8080/api/health` 返回 `{"status":"ok"}`。这只检查 HTTP 进程，并不表示业务或数据库已就绪。默认仅监听本机，可用 `go run . -addr 127.0.0.1:8081` 指定地址（若修改端口，开发代理也需同步）。
-
-完整前端开发（首次需要网络安装依赖）：
+前端开发（热更新）：
 
 ```sh
-# 终端 1，项目根目录
+# 终端 1
 go run .
-
-# 终端 2，项目根目录
-cd web
-npm install
-npm run dev
+# 终端 2
+cd web && npm run dev
+# 打开 Vite 提示的地址，/api 会被代理到 Go
 ```
 
-打开 Vite 显示的本地地址（通常为 `http://127.0.0.1:5173`）；`/api` 由 Vite 代理到 Go。起始页可检查后端是否连通。
+构建单二进制：
 
-本包创建环境不能连接 npm/Go 依赖源，故 `web/package.json` 中的版本范围是骨架的初始选择，未生成 lockfile、未执行 Vue 类型检查或构建。首次联网后核实兼容性及安全版本，运行 `npm install`，提交生成的 `package-lock.json`，随后用 `npm ci`。Go 第三方依赖真正加入时提交 `go.mod` 与 `go.sum`。不要伪造 lockfile 或将未验证的构建宣称为通过。
+```sh
+make build
+./bin/q
+```
+
+数据默认在 `./data/`：
+
+```text
+data/
+  q.db
+  files/   # 原始图片，不压缩、不转码
+```
+
+用 `-data` 指定其他目录。账号维护：
+
+```sh
+./bin/q user add liumin --name 刘敏 --role 销售
+./bin/q user passwd liumin
+./bin/q user disable liumin
+./bin/q user list
+```
+
+密码至少 8 个字符；交互输入时不会回显，也可以用 `--password` 供脚本使用。
 
 ## 检查与构建
 
 ```sh
-make test        # Go 测试
-make check       # go vet + Go 测试 + Vue/TS 类型检查（需前端依赖）
-make build       # 构建前端，再生成 bin/q
-./bin/q          # 默认监听 127.0.0.1:8080
+make test        # Go 测试（真实临时 SQLite）
+make check       # go vet + Go 测试 + Vue/TS 类型检查
+make build       # 构建前端并生成 bin/q
 ```
 
-不用 Make 的等效构建：在 `web/` 运行 `npm run build`，回根目录执行 `go build -trimpath -o q .`（使用纯 Go SQLite 驱动时可设置 `CGO_ENABLED=0`），运行 `./q`。Go embed 使用 `web/dist`，空目录中的 `.gitkeep` 保证未构建前端时 Go 仍可编译；构建产物不提交仓库。
+前端可用 `cd web && npm run typecheck` 单独检查。
 
-当前骨架实际已通过 Go 1.23.2 的 `go test ./...`、`go vet ./...` 和 `CGO_ENABLED=0 go build`，并进行了 HTTP 启动检查。前端、依赖集成、OCR/PWA 真机及业务测试须在实现时完成。
+浏览器端到端测试（首次会下载 Chromium）：
 
-## 首期交付目标（尚未实现）
-
-一个 Go 可执行文件 + 一个数据目录，内嵌构建后的前端、PWA 及识别资源：
-
-```text
-q
- data/
-   q.db
-   files/     # 原始图片，不压缩、不转码
+```sh
+cd web && npx playwright test
 ```
 
-使用 SQLite、本地文件存储，不依赖外部数据库、MQ、Redis 或 OCR 服务。正式部署使用手机信任的 HTTPS（例如现有 TLS 入口）；不要把当前未实现登录的骨架暴露为正式服务。备份与恢复需在持久化实现后验证，首期停服务后备份整个数据目录即可。
+测试会用临时数据目录启动一个真实 Go 服务，覆盖登录、新建事项、带图片追加记录和未登录跳转。
 
-## 实现方式
+## 手机与 HTTPS
 
-阅读 `AGENTS.md` 和设计文档后，优先完成从真实持久化、登录身份到新增/查询记录、图片保存的最小垂直切片；逐步完成标签与匹配、模板、交接和完整示例流程，再集成 OCR 与 PWA（识别 PoC 可提前）。每次实现后运行相关测试并更新实际状态。不预先建立所有数据库表、业务模块、API 或通用框架。
+手机相机、扫码和后续 PWA 需要安全上下文。服务端支持直接提供 TLS：
+
+```sh
+# 用 mkcert 生成本地证书（把 HOST 换成这台机器的局域网地址）
+make cert HOST=192.168.1.10
+go run . -addr 0.0.0.0:8443 -tls-cert data/dev-cert.pem -tls-key data/dev-key.pem
+```
+
+手机需要信任 mkcert 的根证书（iOS 还要在“关于本机 → 证书信任设置”中启用）。然后访问 `https://<HOST>:8443`。
+
+如果 TLS 由反向代理终止，启动时加 `-secure-cookie`，让会话 Cookie 标记为 Secure。
+
+## 备份与恢复
+
+首期采用停服务后整目录备份：
+
+1. 停止 Q 进程。
+2. 复制整个 `data/` 目录（包含 `q.db`、可能存在的 `q.db-wal`/`q.db-shm` 和 `files/`）。
+3. 恢复时把目录放回原位并重新启动。
+
+不要只复制 `q.db` 主文件：运行中的 WAL 数据库那样不是完整备份。数据库和图片必须一起恢复。
+
+## 部署注意
+
+- 正式使用需要设备信任的 HTTPS；不要把无 TLS 的内网 HTTP 地址当作正式手机入口。
+- 演示账号密码是公开的，只能用于本地演示，部署前请删除演示数据并重建账号。
+- 所有业务数据在服务端 SQLite 和本地图片目录，不依赖外部数据库、消息队列或 OCR 服务。

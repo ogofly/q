@@ -27,6 +27,13 @@ async function load() {
 
 onMounted(load)
 watch(tab, load)
+watch(
+  () => route.query.category,
+  (value) => {
+    category.value = String(value || '')
+    load()
+  },
+)
 
 function setTab(key: 'all' | 'case' | 'item') {
   tab.value = key

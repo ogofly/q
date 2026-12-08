@@ -21,7 +21,7 @@ onMounted(async () => {
       api.categories(),
       api.todos('mine'),
       api.objects({ watch: true }),
-      me.value ? listDrafts(me.value.id) : Promise.resolve([]),
+      me.value ? listDrafts(me.value.id).catch(() => []) : Promise.resolve([]),
     ])
     categories.value = cats
     todos.value = myTodos.filter((t) => !t.done)
